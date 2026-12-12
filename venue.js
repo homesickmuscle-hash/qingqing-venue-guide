@@ -165,7 +165,8 @@ module.exports = {
     "scope": "全馆|场馆|馆内|馆里|一[楼层]|二[楼层]|[12][楼层f]|开放|暂停|停用|项目目录",
     "quantity": "(?:几|多少)(?:个|种)?(?:运动项目|体验项目|游玩项目|项目|运动|项)|(?:包含|包括|能玩|可玩|体验|涵盖|一共|总共)(?:多少个?|几个)(?:[？?呢啊吗呀。！!，,]|$)",
     "list": "哪些|哪几|哪(?:十八|18|十|10)(?:个|项|种)|哪(?:个|些)项目|什么项目|有啥项目|能玩什么|具体.{0,3}(?:名单|项目)|项目清单|列(?:给我|一下|出来|举)|(?:都|分别)是什么|都有啥|能玩些?什么",
-    "ten": "(?:这|那|具体)?(?:十八|18|十|10)(?:个项目|项|个里|个呢|个[？?])|哪(?:十|10)个",
+    "ten": "(?:十八|18|十|10)(?:个项目|项|个里|个呢|个[？?]|个(?:具体|都有|包含|分别|是哪些))|哪(?:十|10|十八|18)个",
+    "countsDiffer": "(?:18|十八).{0,16}(?:10|十(?!八|九))|(?:10|十(?!八|九)).{0,16}(?:18|十八)",
     "follow": "^(?:那|所以|请问|具体|列|到底|都|能玩|有|一共|总共|分别|包含|包括|是|哪|几|多少|这张|可以|还能)|[呢吗？?]$",
     "membership": "券.{0,6}(?:能玩|能用|能体验|能不能玩|可以玩)|含|包括|包含|券内|在.{0,7}(?:里|内)|算.{0,4}(?:项|吗|不算)|用券|能玩|可以玩|可以用|额外收费|单独收费|另收|另外付|加钱|呢[？?]?$",
     "impliedTicket": "包[括含]|含(?:多少|几|哪)|一张(?:能玩|能用|可玩)|买了能玩"
@@ -229,6 +230,7 @@ module.exports = {
     "other": "已收录的是 39.9 元新人体验券。你问的票种需要门店另行确认。",
     "membership": "{names}在这张体验券的使用范围内。",
     "guideNote": "公众号举例提到滑雪、冲浪、棒球和冰壶。下方按楼层列位置，单项与各处位置怎样对应，请以门店确认为准。",
+    "waterDisplay": "一楼标牌写着“游泳”，走访时那里摆着两条艇。请先向前台确认能体验的内容和用券方式。",
     "statusNote": "想专程玩某一项，可以直接问我项目名，查最近一次开放记录。"
   },
   "catalogFollow": "^(?:那|都|具体|分别|一共|总共|有|是)*(?:哪些|哪几[个项]|几个|几项|多少[个项]?)(?:项目|运动)?[呢啊？?。]*$"
@@ -265,7 +267,7 @@ function ticketTerms(q, previous, stations, result) {
     return result
   }
   if (stations.length || unrecorded.test(q)) return null
-  const compare = /19|十九/.test(q) && /10|十项|18|十八|都能玩|都可以玩|全包|都包含/.test(q.replace(/十九/g, '19'))
+  const compare = ticketRules.countsDiffer.test(q) || (/19|十九/.test(q) && /10|十项|18|十八|都能玩|都可以玩|全包|都包含/.test(q.replace(/十九/g, '19')))
   const explicit = ticketRules.reference.test(q) || ticketRules.ten.test(q) || compare
   if (!explicit && ticketRules.scope.test(q)) return null
   const ticket = explicit || ticketRules.impliedTicket.test(q) || (previous.includes(kb.ticketTopic) && ticketRules.follow.test(q))
@@ -382,7 +384,10 @@ function offlineAnswer(question, previous = []) {
     }
   }
   if (intents.includes('coverage')) {
-    for (const s of stations) add(kb.ticketIds.includes(s.id) ? kb.ticketCopy.membership.replace('{names}', s.name) : s.name + '列入场馆导览。现有券面未逐项列明，请门店确认。', kb.scopeSource)
+    for (const s of stations) {
+      if (s.id === 'swimming') add(kb.ticketCopy.waterDisplay, kb.scopeSource)
+      else add(kb.ticketIds.includes(s.id) ? kb.ticketCopy.membership.replace('{names}', s.name) : s.name + '列入场馆导览。现有券面未逐项列明，请门店确认。', kb.scopeSource)
+    }
   }
   for (const station of stations) {
     link(station)
@@ -410,7 +415,7 @@ function offlineAnswer(question, previous = []) {
   if (ticket || intents.includes('coverage')) result.context = [kb.ticketTopic, ...result.context.slice(0, 18)]
   result.needsContact = timeSensitive.test(q) || extraGuest.test(q) ||
     intents.some(key => ['contact', 'health'].includes(key)) ||
-    stations.some(s => s.phase === 'unknown' || (intents.includes('coverage') && !kb.ticketIds.includes(s.id)))
+    stations.some(s => s.phase === 'unknown' || (intents.includes('coverage') && (s.id === 'swimming' || !kb.ticketIds.includes(s.id))))
   if (timeSensitive.test(q)) add('这份离线资料无法确认当日开放情况、实时人数。')
   // The live curve requires the venue service; leave that action to an online answer.
   return result
