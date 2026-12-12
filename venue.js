@@ -164,8 +164,8 @@ module.exports = {
     "subset": "[一二12][楼层f]|开放|暂停|停用|坏了|球类|精准|竞速|体能|平衡|反应|模拟类",
     "scope": "全馆|场馆|馆内|馆里|一[楼层]|二[楼层]|[12][楼层f]|开放|暂停|停用|项目目录",
     "quantity": "(?:几|多少)(?:个|种)?(?:运动项目|体验项目|游玩项目|项目|运动|项)|(?:包含|包括|能玩|可玩|体验|涵盖|一共|总共)(?:多少个?|几个)(?:[？?呢啊吗呀。！!，,]|$)",
-    "list": "哪些|哪几|哪(?:十|10)(?:个|项|种)|哪(?:个|些)项目|什么项目|有啥项目|能玩什么|具体.{0,3}(?:名单|项目)|项目清单|列(?:给我|一下|出来|举)|(?:都|分别)是什么|都有啥|能玩些?什么",
-    "ten": "(?:这|那|具体)?(?:十|10)(?:个项目|项|个里|个呢|个[？?])|哪(?:十|10)个",
+    "list": "哪些|哪几|哪(?:十八|18|十|10)(?:个|项|种)|哪(?:个|些)项目|什么项目|有啥项目|能玩什么|具体.{0,3}(?:名单|项目)|项目清单|列(?:给我|一下|出来|举)|(?:都|分别)是什么|都有啥|能玩些?什么",
+    "ten": "(?:这|那|具体)?(?:十八|18|十|10)(?:个项目|项|个里|个呢|个[？?])|哪(?:十|10)个",
     "follow": "^(?:那|所以|请问|具体|列|到底|都|能玩|有|一共|总共|分别|包含|包括|是|哪|几|多少|这张|可以|还能)|[呢吗？?]$",
     "membership": "券.{0,6}(?:能玩|能用|能体验|能不能玩|可以玩)|含|包括|包含|券内|在.{0,7}(?:里|内)|算.{0,4}(?:项|吗|不算)|用券|能玩|可以玩|可以用|额外收费|单独收费|另收|另外付|加钱|呢[？?]?$",
     "impliedTicket": "包[括含]|含(?:多少|几|哪)|一张(?:能玩|能用|可玩)|买了能玩"
@@ -228,7 +228,8 @@ module.exports = {
     "quantity": "按本次走访核对，周末亲子券可玩 18 项。公众号写“18 个项目”，购票页写“10 项畅玩”。导览记录了 19 处体验点。",
     "other": "已收录的是 39.9 元新人体验券。你问的票种需要门店另行确认。",
     "membership": "{names}在这张体验券的使用范围内。",
-    "statusNote": "以上按位置列出导览记录。请再看目标设备的最近开放状态。"
+    "guideNote": "公众号举例提到滑雪、冲浪、棒球和冰壶。下方按楼层列位置，单项与各处位置怎样对应，请以门店确认为准。",
+    "statusNote": "想专程玩某一项，可以直接问我项目名，查最近一次开放记录。"
   },
   "catalogFollow": "^(?:那|都|具体|分别|一共|总共|有|是)*(?:哪些|哪几[个项]|几个|几项|多少[个项]?)(?:项目|运动)?[呢啊？?。]*$"
 }
@@ -264,7 +265,7 @@ function ticketTerms(q, previous, stations, result) {
     return result
   }
   if (stations.length || unrecorded.test(q)) return null
-  const compare = /19|十九/.test(q) && /10|十项|都能玩|都可以玩|全包|都包含/.test(q.replace(/十九/g, '19'))
+  const compare = /19|十九/.test(q) && /10|十项|18|十八|都能玩|都可以玩|全包|都包含/.test(q.replace(/十九/g, '19'))
   const explicit = ticketRules.reference.test(q) || ticketRules.ten.test(q) || compare
   if (!explicit && ticketRules.scope.test(q)) return null
   const ticket = explicit || ticketRules.impliedTicket.test(q) || (previous.includes(kb.ticketTopic) && ticketRules.follow.test(q))
@@ -281,6 +282,7 @@ function ticketTerms(q, previous, stations, result) {
     else {
       result.paragraphs.push(copy.quantity)
       if (listing) {
+        result.paragraphs.push(copy.guideNote)
         for (const [floor] of floors) {
           const names = eligible.filter(s => s.floor === floor).map(s => s.name)
           if (names.length) result.paragraphs.push('导览 · ' + floor + '（' + names.length + '处）　' + names.join('、') + '。')
@@ -389,11 +391,12 @@ function offlineAnswer(question, previous = []) {
     if (/几楼|哪一?层|哪一?楼|哪个楼层/.test(q) && !/开放|暂停|能玩|可以玩|(?:开|好)了吗/.test(q)) {
       add(station.name + '在' + station.floor + '。', catalogSource)
     } else {
-      add('走访当天，' + station.floor + '的' + station.name + '标为「' + station.status + '」。', catalogSource)
+      add((station.demo ? '本机演示中，' : '走访当天，') + station.floor + '的' + station.name + '标为「' + station.status + '」。', station.demo ? '本机模拟记录' : catalogSource)
     }
     for (const alt of alternatives(station, items)) {
       if (stations.some(s => s.id === alt.id)) continue
-      add('同次记录中，' + alt.floor + '的' + alt.name + '标为「开放」。', catalogSource)
+      const simulated = station.demo || items.some(s => s.id === alt.id && s.demo)
+      add((simulated ? '本机演示中，' : '同次记录中，') + alt.floor + '的' + alt.name + '标为「开放」。', simulated ? '本机模拟记录' : catalogSource)
       link(alt)
     }
   }
@@ -430,7 +433,7 @@ function catalogReply(q, previous, floor = '', candidates = items) {
     (!phase || (phase === 'paused' ? isPaused(s) : s.phase === 'ready')) &&
     (!category || (category === '模拟' ? s.name.includes(category) : s.category === category)))
   const label = (floor || '全馆') + ({paused: '暂停体验的', ready: '开放的'}[phase] || '') + category + '项目'
-  let text = label + '共 ' + choices.length + ' 项。'
+  let text = label + '导览共 ' + choices.length + ' 处。'
   if (choices.length && (!count || listing)) text += choices.map(s => s.name).join('、') + '。'
   return {text, context: ['catalog', floor, phase, category].join('|')}
 }
