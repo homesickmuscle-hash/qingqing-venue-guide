@@ -13,7 +13,20 @@ function write(key,value){try{localStorage.setItem(key,JSON.stringify(value))}ca
 const favorites=new Set(read('qingqing-favorites',[]));
 const findItem=id=>items.find(s=>s.id===id);
 const safestate=s=>s.phase==='paused'?'stopped':'ready';
-function tile(item){const b=button('',()=>openDetail(item.id));b.className='card '+safestate(item);b.append(pic('/assets/plush/'+item.id+'.webp',''),make('strong',item.name),make('span',item.floor+' · '+item.category,'cardCategory'),make('small',item.status,'stateBadge'));return b}
+// One transparent sheet shared by the project list and saved projects.
+const iconOrder=items.map(s=>s.id).sort();
+const sheetURL=asset('assets/fast/projects.webp');
+function projectIcon(id){
+ const i=iconOrder.indexOf(id),cols=5,rows=Math.ceil(iconOrder.length/cols);
+ const box=make('span',null,'projectIcon'),im=new Image();
+ im.alt='';im.loading='eager';im.decoding='sync';im.fetchPriority='high';
+ im.style.cssText='width:'+(cols*100)+'%;height:'+(rows*100)+'%;left:'+(-100*(i%cols))+'%;top:'+(-100*Math.floor(i/cols))+'%';
+ im.onerror=()=>{im.onerror=null;im.removeAttribute('style');im.src=asset('assets/plush/'+id+'.webp')};
+ im.src=sheetURL;box.append(im);return box;
+}
+
+
+function tile(item){const b=button('',()=>openDetail(item.id));b.className='card '+safestate(item);b.append(projectIcon(item.id),make('strong',item.name),make('span',item.floor+' · '+item.category,'cardCategory'),make('small',item.status,'stateBadge'));return b}
 function directory(){const q=$('#find').value.trim().toLowerCase(),floor=$('#floor').value,phase=$('#phase').value;
  const list=items.filter(s=>(floor==='全部楼层'||floor===s.floor)&&(phase==='全部状态'||(phase==='暂停')===(s.phase==='paused'))&&q.split(/\s+/).every(word=>(s.floor+s.name+s.category).toLowerCase().includes(word)));
  $('#cards').replaceChildren(...list.map(tile));$('#match').textContent=list.length?'共 '+list.length+(isDemo()?' 处 · 含本机模拟变更':' 处 · 走访记录 2026.12.05'):'没有符合条件的项目';}
@@ -21,12 +34,6 @@ function saved(){const list=items.filter(s=>favorites.has(s.id));$('#savedCount'
 function openDialog(){const dlg=$('#detail');if(!dlg.open){if(dlg.showModal)dlg.showModal();else dlg.setAttribute('open','')}dlg.scrollTop=0;autoplay()}
 function closeDialog(){const dlg=$('#detail');if(dlg.close)dlg.close();else dlg.removeAttribute('open')}
 function coverSource(id){return 'assets/covers/'+id+'.jpg'}
-function coverCredit(id){
- if(id==='baseball')return 'AI 场景示意';
- if(id==='squash')return '商家资料';
- if(['bike','ski','basketball'].includes(id))return '场馆展示图';
- return '走访实拍';
-}
 function openDetail(id){const s=findItem(id),info=snapshot.details[id];if(!s||!info)return;
  const root=$('#detailBody'),caption=make('small',s.floor+' · '+s.status+(s.demo?' · 本机模拟':' · 走访记录 '+s.checked));root.dataset.station=id;root.replaceChildren(make('h2',s.name),caption);
  const media=info.photos?.filter(p=>p.asset)||[];const first=media[0]||{asset:'/assets/plush/'+id+'.webp',caption:'场馆毛绒形象 · 项目示意'};
@@ -206,47 +213,70 @@ const firstSports=['bike','ski','basketball'];
 const carousel=[...firstSports.map(findItem),...items.filter(s=>!firstSports.includes(s.id))];
 const closeups={bike:'路线选择屏',ski:'滑雪踏板',basketball:'投篮靶位'};
 const specialNames={clay:'飞碟',target:'神枪手'};
-const coverInterval=1500, reducedMotion=matchMedia('(prefers-reduced-motion:reduce)');
+const coverInterval=2000, reducedMotion=matchMedia('(prefers-reduced-motion:reduce)');
 let slide=0,currentPage='home',focusFloor='一楼';
 let play=read('homeSpotlightPaused',reducedMotion.matches)!==true;
 let timer=0,deadline=0,spotInView=false,gesture=null,browsing=false,swiped=false;
 const spot=$('#spot'),tabs=$('#spotTabs'),pause=$('#pause'),stageBox=$('.showcase');
 const circular=n=>(n+carousel.length)%carousel.length;
 const prepared=new Map();
-function preload(src,priority='low'){
- if(prepared.has(src))return prepared.get(src);
- const im=new Image();
- im.decoding='async';im.fetchPriority=priority;im.src=asset(src);
- if(im.decode)im.decode().catch(()=>{});
- prepared.set(src,im);
- return im;
+// The first three JPEGs and the original squash poster are already small.
+// Keep the full-size originals for the detail view and as a network fallback.
+function frameSrc(id){
+ return closeups[id]||id==='squash'?coverSource(id):'assets/fast/'+id+'.webp';
 }
-// Hold only the current frame and its immediate neighbours, never decode the full gallery at once.
+function preload(src,priority='low',fallbacks=[]){
+ if(prepared.has(src)){
+  const cached=prepared.get(src);
+  if(priority==='high')cached.im.fetchPriority='high';
+  return cached;
+ }
+ const im=new Image();
+ im.alt='';im.decoding='async';im.fetchPriority=priority;
+ const ready=new Promise(resolve=>{
+  const sources=[src,...fallbacks];
+  function attempt(){
+   if(!sources.length){resolve(false);return}
+   im.onerror=attempt;
+   im.onload=async()=>{
+    if(im.decode)try{await im.decode()}catch{}
+    im.onload=im.onerror=null;
+    resolve(im.naturalWidth>0);
+   };
+   im.src=asset(sources.shift());
+  }
+  attempt();
+ });
+ const entry={im,ready};prepared.set(src,entry);
+ return entry;
+}
+function loadPhoto(s,priority){
+ const src=frameSrc(s.id),full=coverSource(s.id);
+ const backup=snapshot.details[s.id].photos.find(p=>p.asset)?.asset;
+ return preload(src,priority,[full,backup].filter(url=>url&&url!==src));
+}
+function detailSrc(id){return 'assets/merchant/'+id+'-detail.jpg'}
 function prepare(index,amount){
  const keep=new Set();
  for(let j=-1;j<=amount;j++){
-  const s=carousel[circular(index+j)],src=coverSource(s.id);
-  const urls=[src];
-  if(closeups[s.id])urls.push('assets/merchant/'+s.id+'-detail.jpg');
-  for(const url of urls){
-   keep.add(url);if(j>=0)preload(url,j===0?'high':'low');
+  const s=carousel[circular(index+j)];
+  keep.add(frameSrc(s.id));
+  if(j>=0)loadPhoto(s,j===0?'high':'low');
+  if(closeups[s.id]){
+   keep.add(detailSrc(s.id));
+   if(j>=0)preload(detailSrc(s.id));
   }
  }
  for(const k of prepared.keys())if(!keep.has(k))prepared.delete(k);
 }
 function coverPhoto(s){
- const media=snapshot.details[s.id].photos.find(v=>v.asset);
- const fallback=media?.asset||'/assets/plush/'+s.id+'.webp';
- const image=preload(coverSource(s.id),'high');
- const el=image.isConnected?image.cloneNode():image;
- el.alt='';el.className='coverPhoto';
- const fail=()=>{el.onerror=null;el.src=asset(fallback)};
- el.onerror=fail;
- if(el.complete&&!el.naturalWidth)fail();
- return el;
+ const {im}=loadPhoto(s,'high');
+ const el=im.isConnected?im.cloneNode():im;
+ el.className='coverPhoto';return el;
 }
+
 function makeFrame(s){
- const credit=coverCredit(s.id),layer=make('div',null,'sportCover '+s.id+(s.id==='squash'?' illustrated':''));
+ const layer=make('div',null,'sportCover '+s.id+(s.id==='squash'?' illustrated':''));
  layer.setAttribute('aria-hidden','true');
  const travel=make('div',null,'coverTravel'),photo=coverPhoto(s);
  travel.append(photo);
@@ -255,8 +285,12 @@ function makeFrame(s){
  layer.append(travel,make('div',null,'coverWash'),folio);
  if(closeups[s.id]){
   const lens=make('div',null,'zoomDetail'),rim=make('div',null,'zoomRim');
-  const im=preload('assets/merchant/'+s.id+'-detail.jpg');
-  im.alt='';rim.append(im.isConnected?im.cloneNode():im);
+  const {im,ready}=preload(detailSrc(s.id));
+  if(!im.naturalWidth){
+   lens.hidden=true;
+   ready.then(ok=>{if(ok)lens.hidden=false});
+  }
+  rim.append(im.isConnected?im.cloneNode():im);
   lens.append(rim,make('span',closeups[s.id]));layer.append(lens);
  }
  const split=s.name.length<=3?0:2;
@@ -267,7 +301,7 @@ function makeFrame(s){
  const status=make('div',null,'coverStatus');
  status.append(make('i',null,'lamp '+s.phase),make('span',s.status+'　·　查看项目 ↗'));
  words.append(mask,status);
- layer.append(words,make('span',credit,'coverCredit'));
+ layer.append(words);
  return layer;
 }
 const hit=button('',e=>{if(!swiped||e.detail===0)openDetail(carousel[slide].id)});
@@ -301,26 +335,41 @@ function cover(idx){
    tabs.scrollTo({left:Math.max(0,left-6),behavior:play&&!reducedMotion.matches?'smooth':'instant'});
  }
  prepare(slide,play?2:1);
- // A slow network must not add its decoding time to every 1500 ms interval.
- const photo=frame.querySelector('.coverPhoto');
- if(!photo.complete){frame.classList.add('waiting');photo.fetchPriority='high'}
- const shown=()=>frame.classList.remove('waiting');
- photo.addEventListener('load',shown,{once:true});
- if(photo.complete)shown();
 }
 function canRun(){
  return play&&spotInView&&!document.hidden&&currentPage==='home'&&!$('#detail').open&&!gesture&&!browsing;
 }
-function tick(){
- if(!canRun())return;
- cover(slide+1);
- deadline+=coverInterval;
+let requestId=0,pending=null;
+function cancelRequest(){
+ requestId++;
+ clearTimeout(timer);
+ if(pending!==null)tabs.children[pending].classList.remove('loading');
+ pending=null;
+}
+// Commit image, caption and page number together, after decoding. A slow transfer
+// holds the last complete frame. Newer gestures always supersede older requests.
+async function goSpot(idx,automatic=false){
+ cancelRequest();
+ const token=requestId,next=circular(idx),s=carousel[next];
+ pending=next;
+ if(!automatic)tabs.children[next].classList.add('loading');
+ const photo=loadPhoto(s,'high');
+ const loaded=await photo.ready;
+ if(token!==requestId)return;
+ tabs.children[next].classList.remove('loading');pending=null;
+ if(automatic&&!canRun())return;
+ if(loaded)cover(next);
+ else prepared.delete(frameSrc(s.id));
+ if(!automatic){autoplay();return}
  const now=performance.now();
- if(deadline<=now)deadline=now+coverInterval;
- timer=setTimeout(tick,Math.max(0,deadline-now));
+ deadline=(now-deadline>75?now:deadline)+coverInterval;
+ if(canRun())timer=setTimeout(tick,Math.max(0,deadline-now));
+}
+function tick(){
+ if(canRun())goSpot(slide+1,true);
 }
 function autoplay(){
- clearTimeout(timer);
+ cancelRequest();
  pause.setAttribute('aria-label',play?'暂停动效与轮播':'开启动效与轮播');
  pause.classList.toggle('paused',!play);
  stageBox.classList.toggle('still',!play);
@@ -329,14 +378,14 @@ function autoplay(){
   timer=setTimeout(tick,coverInterval);
  }
 }
-function goSpot(idx){cover(idx);autoplay()}
+
 for(const [i,s] of carousel.entries()){
  const b=button(s.name,()=>goSpot(i));b.append(make('i',null,'tabRule'));tabs.append(b);
 }
-$('#prior').onclick=()=>goSpot(slide-1);$('#next').onclick=()=>goSpot(slide+1);
+$('#prior').onclick=()=>goSpot((pending??slide)-1);$('#next').onclick=()=>goSpot((pending??slide)+1);
 pause.onclick=()=>{play=!play;write('homeSpotlightPaused',!play);autoplay();updateParallax()};
 spot.onkeydown=e=>{
- if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();goSpot(slide+(e.key==='ArrowLeft'?-1:1))}
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();goSpot((pending??slide)+(e.key==='ArrowLeft'?-1:1))}
 };
 hit.onpointerdown=e=>{
  if(!e.isPrimary||e.button!==0)return;
@@ -345,7 +394,7 @@ hit.onpointerdown=e=>{
 hit.onpointerup=e=>{
  if(!gesture||gesture.id!==e.pointerId)return;
  const dx=e.clientX-gesture.x,dy=e.clientY-gesture.y;gesture=null;
- if(Math.abs(dx)>32&&Math.abs(dx)>Math.abs(dy)*1.4){swiped=true;goSpot(slide+(dx<0?1:-1))}
+ if(Math.abs(dx)>32&&Math.abs(dx)>Math.abs(dy)*1.4){swiped=true;goSpot((pending??slide)+(dx<0?1:-1))}
  else autoplay();
 };
 hit.onlostpointercapture=hit.onpointercancel=()=>{if(gesture){gesture=null;autoplay()}};
@@ -362,28 +411,16 @@ let parallaxFrame=0;
 window.addEventListener('scroll',()=>{
  if(spotInView&&!parallaxFrame)parallaxFrame=requestAnimationFrame(()=>{parallaxFrame=0;updateParallax()});
 },{passive:true});
+// Mount once before a fast swipe can bring the gallery into the viewport.
+cover(0);
 if('IntersectionObserver' in window){
- // Preload without adding elements to the scrolling viewport during the entrance transition.
- const near=new IntersectionObserver(([v])=>{
-  if(v.isIntersecting&&currentPage==='home'){prepare(slide,1);near.disconnect()}
- },{rootMargin:'0px 0px 390px 0px'});
- near.observe(spot);
- let settle;
- window.addEventListener('scroll',()=>{
-  if(spot.firstChild||currentPage!=='home')return;
-  clearTimeout(settle);
-  if(scrollY>=span*.90)settle=setTimeout(()=>{
-   if(!spot.firstChild&&currentPage==='home'&&scrollY>=span*.90)cover(slide);
-  },180);
- },{passive:true});
  new IntersectionObserver(([v])=>{
   const visible=v.isIntersecting&&v.intersectionRatio>0;
   if(spotInView===visible)return;
   spotInView=visible;
-  if(visible&&!spot.firstChild)cover(slide);
   updateParallax();autoplay();
  },{threshold:[0,.01]}).observe(spot);
-}else{spotInView=true;cover(0);autoplay()}
+}else{spotInView=true}
 document.addEventListener('visibilitychange',autoplay);
 autoplay();
 

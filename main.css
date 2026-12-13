@@ -100,8 +100,6 @@ nav a:before,.me{content:'';width:26px;height:26px;display:block;background:curr
 .sportCover.current .sportWord { animation:titleUnfold .56s .08s cubic-bezier(.15,.7,.25,1) both; }
 .coverStatus { display:flex; gap:1.2cqw; align-items:center; font-size:2.9333cqw; font-weight:550; }
 .ski .coverStatus { justify-content:flex-end; }
-.coverCredit { position:absolute; bottom:1.7333cqw; right:2.1333cqw; font-size:2.2667cqw; color:white; text-shadow:0 1px 0.5333cqw #172936; }
-.ski .coverCredit { right:auto; left:2.1333cqw; }
 .zoomDetail { position:absolute; top:4cqw; right:3.7333cqw; display:flex; flex-direction:column; align-items:center; }
 .zoomRim { width:15.6cqw; height:15.6cqw; overflow:hidden; border:0.4cqw solid #edfc9d; border-radius:50%; background:#204053; box-shadow:0 0.2667cqw 2.1333cqw rgba(0,0,0,.2); }
 .zoomRim img { display:block; width:100%; height:100%; }
@@ -170,12 +168,8 @@ nav a:before,.me{content:'';width:26px;height:26px;display:block;background:curr
 #spot .racing .coverPhoto{object-position:50% 55%}
 #spot .football .coverPhoto{object-position:50% 61%}
 #spot .parkour .coverPhoto{object-position:50% 58%}
-#spot .coverCredit{font-size:clamp(10px,2.32cqw,14px)}
 #spot .initial.current{animation:none}
 #spot .sportCover.previous{visibility:visible}
-#spot .sportCover.waiting:not(.initial) .coverTravel{opacity:0}
-#spot .sportCover.waiting:not(.initial){background:linear-gradient(130deg,#163748,#437269)}
-#spot .sportCover.current:not(.waiting) .coverTravel{opacity:1;transition:opacity .18s}
 #spot .zoomDetail span{white-space:nowrap}
 #spot .lamp{display:inline-block;width:1.6cqw;height:1.6cqw;border-radius:50%;flex:none}
 #spot .lamp.ready{background:#cbf78a}#spot .lamp.paused{background:#e9996d}
@@ -214,3 +208,7 @@ nav a:before,.me{content:'';width:26px;height:26px;display:block;background:curr
 .flow .action{font-size:clamp(12px,3.1cqw,15px)}
 .flow .switch button{min-height:26px}
 @media(max-width:360px){.flow .reading .stamp{font-size:10px}}
+.grid .card .projectIcon{position:relative;display:block;grid-column:1;grid-row:1/3;width:min(55px,100%);aspect-ratio:1;overflow:hidden;align-self:center}
+.grid .card .projectIcon img{position:absolute;display:block;width:100%;height:100%;inset:0;object-fit:contain;max-width:none;max-height:none}
+#spot .zoomDetail[hidden]{display:none}
+#spotTabs .loading .tabRule{background:linear-gradient(90deg,#48606c,#e1f77a,#48606c)}
