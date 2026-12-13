@@ -19,7 +19,7 @@ const sheetURL=asset('assets/fast/projects.webp');
 function projectIcon(id){
  const i=iconOrder.indexOf(id),cols=5,rows=Math.ceil(iconOrder.length/cols);
  const box=make('span',null,'projectIcon'),im=new Image();
- im.alt='';im.loading='eager';im.decoding='sync';im.fetchPriority='high';
+ im.alt='';im.loading='eager';im.decoding='sync';im.fetchPriority='low';
  im.style.cssText='width:'+(cols*100)+'%;height:'+(rows*100)+'%;left:'+(-100*(i%cols))+'%;top:'+(-100*Math.floor(i/cols))+'%';
  im.onerror=()=>{im.onerror=null;im.removeAttribute('style');im.src=asset('assets/plush/'+id+'.webp')};
  im.src=sheetURL;box.append(im);return box;
@@ -215,53 +215,45 @@ const closeups={bike:'路线选择屏',ski:'滑雪踏板',basketball:'投篮靶�
 const specialNames={clay:'飞碟',target:'神枪手'};
 const coverInterval=2000, reducedMotion=matchMedia('(prefers-reduced-motion:reduce)');
 let slide=0,currentPage='home',focusFloor='一楼';
-let play=read('homeSpotlightPaused',reducedMotion.matches)!==true;
+// Pause applies only to this visit. A fresh scan starts the two-second loop.
+let play=true;
 let timer=0,deadline=0,spotInView=false,gesture=null,browsing=false,swiped=false;
 const spot=$('#spot'),tabs=$('#spotTabs'),pause=$('#pause'),stageBox=$('.showcase');
 const circular=n=>(n+carousel.length)%carousel.length;
 const prepared=new Map();
-// The first three JPEGs and the original squash poster are already small.
-// Keep the full-size originals for the detail view and as a network fallback.
+const previews=window.framePreviews;
+let warming=false;
 function frameSrc(id){
  return closeups[id]||id==='squash'?coverSource(id):'assets/fast/'+id+'.webp';
 }
-function preload(src,priority='low',fallbacks=[]){
- if(prepared.has(src)){
-  const cached=prepared.get(src);
-  if(priority==='high')cached.im.fetchPriority='high';
-  return cached;
- }
+// Keep incomplete WebP scans off the visible layer. Rendering the preview and
+// advancing the carousel never depend on a network callback or decode promise.
+function decoded(src,priority='low'){
  const im=new Image();
- im.alt='';im.decoding='async';im.fetchPriority=priority;
+ im.decoding='async';im.fetchPriority=priority;
  const ready=new Promise(resolve=>{
-  const sources=[src,...fallbacks];
-  function attempt(){
-   if(!sources.length){resolve(false);return}
-   im.onerror=attempt;
-   im.onload=async()=>{
-    if(im.decode)try{await im.decode()}catch{}
-    im.onload=im.onerror=null;
-    resolve(im.naturalWidth>0);
-   };
-   im.src=asset(sources.shift());
-  }
-  attempt();
+  im.onerror=()=>resolve(false);
+  im.onload=async()=>{
+   if(im.decode)try{await im.decode()}catch{}
+   resolve(im.naturalWidth>0);
+  };
+  im.src=asset(src);
  });
- const entry={im,ready};prepared.set(src,entry);
- return entry;
+ return {im,ready};
 }
-function loadPhoto(s,priority){
- const src=frameSrc(s.id),full=coverSource(s.id);
- const backup=snapshot.details[s.id].photos.find(p=>p.asset)?.asset;
- return preload(src,priority,[full,backup].filter(url=>url&&url!==src));
+function preload(src,priority='low'){
+ if(!prepared.has(src))prepared.set(src,decoded(src,priority));
+ const cached=prepared.get(src);
+ if(priority==='high')cached.im.fetchPriority=priority;
+ return cached;
 }
 function detailSrc(id){return 'assets/merchant/'+id+'-detail.jpg'}
 function prepare(index,amount){
  const keep=new Set();
  for(let j=-1;j<=amount;j++){
-  const s=carousel[circular(index+j)];
-  keep.add(frameSrc(s.id));
-  if(j>=0)loadPhoto(s,j===0?'high':'low');
+  const s=carousel[circular(index+j)],src=frameSrc(s.id);
+  keep.add(src);
+  if(j>=0)preload(src,j===0&&spotInView?'high':'low');
   if(closeups[s.id]){
    keep.add(detailSrc(s.id));
    if(j>=0)preload(detailSrc(s.id));
@@ -269,10 +261,36 @@ function prepare(index,amount){
  }
  for(const k of prepared.keys())if(!keep.has(k))prepared.delete(k);
 }
+function enhance(layer,s){
+ if(layer.dataset.enhancing)return;
+ layer.dataset.enhancing='1';
+ const photo=layer.querySelector('.coverPhoto');
+ const full=preload(frameSrc(s.id),spotInView?'high':'low');
+ full.ready.then(ok=>{
+  if(ok&&layer.isConnected&&layer.classList.contains('current'))photo.src=full.im.src;
+ });
+ if(closeups[s.id]){
+  const detail=preload(detailSrc(s.id));
+  detail.ready.then(ok=>{
+   if(!ok||!layer.isConnected||!layer.classList.contains('current'))return;
+   const lens=layer.querySelector('.zoomDetail');
+   lens.querySelector('.zoomRim').append(detail.im.cloneNode());
+   lens.hidden=false;
+  });
+ }
+}
+function warmGallery(){
+ if(currentPage!=='home'||document.hidden)return;
+ warming=true;
+ const frame=spot.querySelector('.current');
+ if(frame)enhance(frame,carousel[slide]);
+ prepare(slide,play?(spotInView?2:1):0);
+}
 function coverPhoto(s){
- const {im}=loadPhoto(s,'high');
- const el=im.isConnected?im.cloneNode():im;
- el.className='coverPhoto';return el;
+ const el=new Image(),cached=prepared.get(frameSrc(s.id))?.im;
+ el.alt='';el.className='coverPhoto';el.decoding='sync';
+ el.src=cached?.complete&&cached.naturalWidth?cached.src:previews[s.id];
+ return el;
 }
 
 function makeFrame(s){
@@ -285,12 +303,7 @@ function makeFrame(s){
  layer.append(travel,make('div',null,'coverWash'),folio);
  if(closeups[s.id]){
   const lens=make('div',null,'zoomDetail'),rim=make('div',null,'zoomRim');
-  const {im,ready}=preload(detailSrc(s.id));
-  if(!im.naturalWidth){
-   lens.hidden=true;
-   ready.then(ok=>{if(ok)lens.hidden=false});
-  }
-  rim.append(im.isConnected?im.cloneNode():im);
+  lens.hidden=true;
   lens.append(rim,make('span',closeups[s.id]));layer.append(lens);
  }
  const split=s.name.length<=3?0:2;
@@ -332,44 +345,30 @@ function cover(idx){
  if(!$('#home').hidden&&target.offsetWidth){
   const left=target.offsetLeft;
   if(left<tabs.scrollLeft||left+target.offsetWidth>tabs.scrollLeft+tabs.clientWidth)
-   tabs.scrollTo({left:Math.max(0,left-6),behavior:play&&!reducedMotion.matches?'smooth':'instant'});
+   {
+    const x=Math.max(0,left-6);
+    if(play&&!reducedMotion.matches&&typeof tabs.scrollTo==='function')tabs.scrollTo({left:x,behavior:'smooth'});
+    else tabs.scrollLeft=x;
+   }
  }
- prepare(slide,play?2:1);
+ if(warming||spotInView)warmGallery();
 }
 function canRun(){
  return play&&spotInView&&!document.hidden&&currentPage==='home'&&!$('#detail').open&&!gesture&&!browsing;
 }
-let requestId=0,pending=null;
-function cancelRequest(){
- requestId++;
- clearTimeout(timer);
- if(pending!==null)tabs.children[pending].classList.remove('loading');
- pending=null;
-}
-// Commit image, caption and page number together, after decoding. A slow transfer
-// holds the last complete frame. Newer gestures always supersede older requests.
-async function goSpot(idx,automatic=false){
- cancelRequest();
- const token=requestId,next=circular(idx),s=carousel[next];
- pending=next;
- if(!automatic)tabs.children[next].classList.add('loading');
- const photo=loadPhoto(s,'high');
- const loaded=await photo.ready;
- if(token!==requestId)return;
- tabs.children[next].classList.remove('loading');pending=null;
- if(automatic&&!canRun())return;
- if(loaded)cover(next);
- else prepared.delete(frameSrc(s.id));
- if(!automatic){autoplay();return}
- const now=performance.now();
- deadline=(now-deadline>75?now:deadline)+coverInterval;
- if(canRun())timer=setTimeout(tick,Math.max(0,deadline-now));
-}
+function goSpot(idx){cover(idx);autoplay()}
 function tick(){
- if(canRun())goSpot(slide+1,true);
+ timer=0;
+ if(!canRun())return;
+ try{cover(slide+1)}
+ finally{
+  const now=performance.now();
+  deadline=(now-deadline>80?now:deadline)+coverInterval;
+  if(canRun())timer=setTimeout(tick,Math.max(0,deadline-now));
+ }
 }
 function autoplay(){
- cancelRequest();
+ clearTimeout(timer);timer=0;
  pause.setAttribute('aria-label',play?'暂停动效与轮播':'开启动效与轮播');
  pause.classList.toggle('paused',!play);
  stageBox.classList.toggle('still',!play);
@@ -379,22 +378,23 @@ function autoplay(){
  }
 }
 
+
 for(const [i,s] of carousel.entries()){
  const b=button(s.name,()=>goSpot(i));b.append(make('i',null,'tabRule'));tabs.append(b);
 }
-$('#prior').onclick=()=>goSpot((pending??slide)-1);$('#next').onclick=()=>goSpot((pending??slide)+1);
-pause.onclick=()=>{play=!play;write('homeSpotlightPaused',!play);autoplay();updateParallax()};
+$('#prior').onclick=()=>goSpot(slide-1);$('#next').onclick=()=>goSpot(slide+1);
+pause.onclick=()=>{play=!play;autoplay();updateParallax()};
 spot.onkeydown=e=>{
- if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();goSpot((pending??slide)+(e.key==='ArrowLeft'?-1:1))}
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();goSpot(slide+(e.key==='ArrowLeft'?-1:1))}
 };
 hit.onpointerdown=e=>{
  if(!e.isPrimary||e.button!==0)return;
- swiped=false;gesture={x:e.clientX,y:e.clientY,id:e.pointerId};hit.setPointerCapture(e.pointerId);clearTimeout(timer)
+ swiped=false;gesture={x:e.clientX,y:e.clientY,id:e.pointerId};if(hit.setPointerCapture)hit.setPointerCapture(e.pointerId);clearTimeout(timer)
 };
 hit.onpointerup=e=>{
  if(!gesture||gesture.id!==e.pointerId)return;
  const dx=e.clientX-gesture.x,dy=e.clientY-gesture.y;gesture=null;
- if(Math.abs(dx)>32&&Math.abs(dx)>Math.abs(dy)*1.4){swiped=true;goSpot((pending??slide)+(dx<0?1:-1))}
+ if(Math.abs(dx)>32&&Math.abs(dx)>Math.abs(dy)*1.4){swiped=true;goSpot(slide+(dx<0?1:-1))}
  else autoplay();
 };
 hit.onlostpointercapture=hit.onpointercancel=()=>{if(gesture){gesture=null;autoplay()}};
@@ -407,21 +407,36 @@ function updateParallax(){
  spot.style.setProperty('--photoY',Math.round(px*.16)+'px');
  spot.style.setProperty('--titleY',Math.round(px*.045)+'px');
 }
+// Also measure the viewport on scroll. Some embedded browsers batch or
+// suppress IntersectionObserver callbacks when the page is restored.
 let parallaxFrame=0;
-window.addEventListener('scroll',()=>{
- if(spotInView&&!parallaxFrame)parallaxFrame=requestAnimationFrame(()=>{parallaxFrame=0;updateParallax()});
-},{passive:true});
-// Mount once before a fast swipe can bring the gallery into the viewport.
+function checkVisibility(){
+ parallaxFrame=0;
+ const rect=spot.getBoundingClientRect();
+ const visible=currentPage==='home'&&rect.height>0&&rect.bottom>45&&rect.top<innerHeight-58;
+ const changed=spotInView!==visible;
+ spotInView=visible;
+ if(currentPage==='home'&&!warming&&rect.top<innerHeight+255)warmGallery();
+ if(visible){
+  if(changed)warmGallery();
+  updateParallax();
+ }
+ if(changed||(!timer&&canRun()))autoplay();
+}
+function queueVisibility(){
+ if(!parallaxFrame)parallaxFrame=requestAnimationFrame(checkVisibility);
+}
+function resume(){
+ gesture=null;browsing=false;
+ checkVisibility();autoplay();
+}
+window.addEventListener('scroll',queueVisibility,{passive:true});
+window.addEventListener('resize',queueVisibility);
+window.addEventListener('pageshow',e=>{if(e.persisted)resume();else queueVisibility()});
+window.addEventListener('focus',resume);
+document.addEventListener('visibilitychange',resume);
+if('IntersectionObserver'in window)new IntersectionObserver(queueVisibility).observe(spot);
 cover(0);
-if('IntersectionObserver' in window){
- new IntersectionObserver(([v])=>{
-  const visible=v.isIntersecting&&v.intersectionRatio>0;
-  if(spotInView===visible)return;
-  spotInView=visible;
-  updateParallax();autoplay();
- },{threshold:[0,.01]}).observe(spot);
-}else{spotInView=true}
-document.addEventListener('visibilitychange',autoplay);
 autoplay();
 
 
@@ -486,15 +501,8 @@ $('#writeReview').onclick=()=>{
 showReview();
 
 const sky=$('.sky'),scene=$('.scene'),route=$('.route'),outside=$('#outside'),inside=$('#inside'),canvas=$('#lens'),ctx=canvas.getContext('2d');
-const lobbyTexture=new Image();
-lobbyTexture.src=inside.src;
 const title=$('#heroTitle'),note=$('#heroNote'),cue=$('#swipe'),mascot=$('#mascot'),opening=$('.opening'),bar=$('.rule i'),stage=$('.stage');
 const stops=all('.track>div:first-child button');
-Array.from('青少年健康促进中心').forEach((t,i)=>{
- const n=make('span',t),a=(i-4)/4;
- n.style.transform='translateY('+Math.round(14*a*a-9)+'px) rotate('+Math.round(a*12)+'deg)';
- sky.append(n);
-});
 let frame=0,paint=null,start=0,span=1,camera=null,lastP=-1,lastScene=-1;
 function layout(){
  if(currentPage!=='home')return;
@@ -507,7 +515,7 @@ function layout(){
  const cw=Math.round(w*dpr),ch=Math.round(h*dpr);
  if(canvas.width!==cw||canvas.height!==ch){canvas.width=cw;canvas.height=ch}
  if(ctx)ctx.setTransform(cw/w,0,0,ch/h,0,0);
- paint={ctx,w,h,photo:lobbyTexture.complete&&lobbyTexture.naturalWidth?lobbyTexture:null};
+ paint={ctx,w,h,photo:inside.complete&&inside.naturalWidth?inside:null};
  start=route.getBoundingClientRect().top+scrollY-$('header').offsetHeight;
  span=Math.max(1,route.offsetHeight-stage.offsetHeight);
  outside.style.transformOrigin=camera.x+'px '+camera.y+'px';
@@ -541,7 +549,26 @@ function drawFrame(){
  if(lastP<0||(p<.02)!==(lastP<.02))cue.style.visibility=p<.02?'visible':'hidden';
  bar.style.transform='scaleX('+(.035+.965*p)+')';lastP=p;
 }
-lobbyTexture.addEventListener('load',layout);inside.addEventListener('load',layout);
+inside.addEventListener('load',layout);
+// The full photo is fetched independently of the first visible frame. A
+// truncated transfer never replaces the embedded, complete image.
+let lobbyRequested=false;
+function loadLobby(){
+ if(lobbyRequested)return;
+ lobbyRequested=true;
+ const lobby=decoded('assets/merchant/entrance.webp','low');
+ lobby.ready.then(ok=>{if(ok)inside.src=lobby.im.src});
+}
+function sharpenEntrance(){
+ const full=decoded('assets/merchant/arrival-cover.webp','high');
+ full.ready.then(ok=>{
+  if(ok)outside.src=full.im.src;
+  loadLobby();warmGallery();
+ });
+}
+requestAnimationFrame(()=>requestAnimationFrame(sharpenEntrance));
+window.addEventListener('scroll',loadLobby,{passive:true,once:true});
+setTimeout(()=>{loadLobby();if(!warming)warmGallery()},2400);
 window.addEventListener('scroll',queuePaint,{passive:true});
 if('ResizeObserver' in window)new ResizeObserver(layout).observe(scene);else window.addEventListener('resize',layout);
 for(const b of all('[data-action]'))b.onclick=()=>{
@@ -555,4 +582,4 @@ for(const b of all('[data-action]'))b.onclick=()=>{
 
 function navigate(){const [page,target]=location.hash.slice(1).split('/');currentPage=['home','sports','tickets','ask','mine'].includes(page)?page:'home';for(const sec of all('.page'))sec.hidden=sec.id!==currentPage;for(const a of all('nav a')){if(a.hash==='#'+currentPage)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}if($('#detail').open)closeDialog();window.scrollTo(0,0);$('header .brand').textContent=({home:'青少年健康促进中心体验馆',sports:'场馆项目',tickets:'购票与入馆',ask:'购前问答',mine:'我的'})[currentPage];if(currentPage==='home')layout();if(currentPage==='home'||currentPage==='tickets')requestAnimationFrame(()=>flowCopies.forEach(c=>c.draw()));if(currentPage==='mine')saved();if(currentPage==='tickets'&&target==='flow')requestAnimationFrame(()=>$('#flow').scrollIntoView());autoplay()}
 window.addEventListener('hashchange',navigate);navigate();
-
+window.addEventListener('hashchange',queueVisibility);queueVisibility();
