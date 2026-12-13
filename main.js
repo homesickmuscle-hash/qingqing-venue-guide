@@ -20,10 +20,19 @@ function directory(){const q=$('#find').value.trim().toLowerCase(),floor=$('#flo
 function saved(){const list=items.filter(s=>favorites.has(s.id));$('#savedCount').textContent=list.length+' 处';$('#saved').replaceChildren(...(list.length?list.map(tile):[make('p','在项目详情里收藏孩子想玩的项目。')]))}
 function openDialog(){const dlg=$('#detail');if(!dlg.open){if(dlg.showModal)dlg.showModal();else dlg.setAttribute('open','')}dlg.scrollTop=0;autoplay()}
 function closeDialog(){const dlg=$('#detail');if(dlg.close)dlg.close();else dlg.removeAttribute('open')}
+function coverSource(id){return 'assets/covers/'+id+'.jpg'}
+function coverCredit(id){
+ if(id==='baseball')return 'AI 场景示意';
+ if(id==='squash')return '商家资料';
+ if(['bike','ski','basketball'].includes(id))return '场馆展示图';
+ return '走访实拍';
+}
 function openDetail(id){const s=findItem(id),info=snapshot.details[id];if(!s||!info)return;
  const root=$('#detailBody'),caption=make('small',s.floor+' · '+s.status+(s.demo?' · 本机模拟':' · 走访记录 '+s.checked));root.dataset.station=id;root.replaceChildren(make('h2',s.name),caption);
  const media=info.photos?.filter(p=>p.asset)||[];const first=media[0]||{asset:'/assets/plush/'+id+'.webp',caption:'场馆毛绒形象 · 项目示意'};
- const fig=make('figure'),im=pic(first.asset,s.name);im.className='photo';fig.append(im,make('figcaption',first.caption));root.append(fig,make('p',id==='swimming'?'一楼标牌写着“游泳”，现场陈列两条艇。':info.intro),make('p',(s.demo?'12 月 5 日现场记录　':'')+info.observation));
+ const fig=make('figure'),im=pic(coverSource(id),s.name);
+ im.onerror=()=>{im.onerror=null;im.src=asset(first.asset)};
+ const captions={baseball:'AI 场景示意 · 根据走访时大屏未亮的情况绘制',swimming:'走访实拍 · 一楼“游泳”标牌旁的两条展艇',boxing:'走访实拍 · 互动拳击设备与显示屏',climbing:'走访实拍 · 室内攀岩区'};im.className='photo';fig.append(im,make('figcaption',captions[id]||first.caption));root.append(fig,make('p',id==='swimming'?'一楼标牌写着“游泳”，现场陈列两条艇。':info.intro),make('p',(s.demo?'12 月 5 日现场记录　':'')+info.observation));
  const fav=button(favorites.has(id)?'移出想玩清单':'加入想玩清单',()=>{if(favorites.has(id))favorites.delete(id);else favorites.add(id);write('qingqing-favorites',[...favorites]);saved();openDetail(id)});root.append(fav);openDialog()}
 function contact(target){const box=make('div',null,'contactBox');box.append(make('h2','联系场馆'),make('p','杨浦区长海路 435 号 · 长海医院对面'),anchor('致电 021-33966063','tel:02133966063'));const detail=make('details');detail.append(make('summary','查看微信客服二维码'),pic('/assets/visit/service-qr.png','青青成长场馆客服二维码'));box.append(detail);target.append(box)}
 all('.contact').forEach(contact);$('.close').onclick=closeDialog;$('#detail').onclick=e=>{if(e.target===$('#detail'))closeDialog()};$('#detail').addEventListener('close',()=>autoplay());
@@ -56,10 +65,103 @@ function syncStatus(){
  $('#stopInfo').textContent=isDemo()?'仅演示本机变更，未核验今天的情况。可在「我的」还原。':'2026 年 12 月 5 日走访记录，当天开放情况请向门店确认。';
 }
 syncStatus();
-const points=flow.history, max=Math.max(...points.map(s=>s.mean)), width=640,height=105;
-const coords=points.map((s,i)=>[(i/(points.length-1)*width).toFixed(1),(height-s.mean/max*(height-6)).toFixed(1)].join(',')).join(' ');
-$('#graph').innerHTML='<svg viewBox="0 0 640 111" preserveAspectRatio="none" role="img" aria-label="模拟核销分时平均人数"><polygon points="0,110 '+coords+' 640,110" fill="#c7dcc7"/><polyline points="'+coords+'" fill="none" stroke="#21735d" vector-effect="non-scaling-stroke" stroke-width="2.5"/></svg>';
-function updateFlow(){const p=points[Number($('#moment').value)];$('#amount').textContent=p.time+' · 约 '+Math.round(p.mean)+' 名孩子'}$('#moment').max=points.length-1;$('#moment').oninput=updateFlow;updateFlow();
+// Both copies use the WeChat prototype's own chart renderer and its offline data.
+const points=flow.history,chart=window.venue.plot;
+function preferred(which){
+ let best=-1;
+ points.forEach((p,i)=>{
+  if(p.days<2||p.mean==null)return;
+  if(best<0||(which==='quiet'?p.mean<points[best].mean:p.mean>points[best].mean))best=i;
+ });
+ return best<0?Math.max(0,points.findIndex(p=>p.days>0)):best;
+}
+let selected=preferred('quiet'),preference='quiet';
+const flowCopies=[];
+function selectPoint(i,pref=''){
+ selected=Math.max(0,Math.min(i,points.length-1));preference=pref;
+ flowCopies.forEach(f=>f.update());
+}
+function mountFlow(root){
+ const week='周'+'日一二三四五六'[new Date(flow.day+'T00:00:00Z').getUTCDay()];
+ root.classList.add('flow');
+ root.innerHTML='<div class="heading"><span class="title">预计在馆体验人数</span><span class="source">离线模拟样例</span></div>'+
+  '<div class="reading"><span class="number"></span><span>人</span><span class="stamp"></span></div>'+
+  '<div class="foot">每张亲子券核销时计入 1 名儿童，核销满 3 小时自动移出。陪同家长不计入。</div>'+
+  '<button class="toggle" aria-expanded="true"><span></span><span class="action">收起 ↑</span></button>'+
+  '<div class="history"><div class="switch"><button data-pref="quiet">人少时段</button><button data-pref="lively">热闹时段</button></div>'+
+  '<div class="selection"><span class="time"></span><span class="mean"></span><span class="sample"></span></div>'+
+  '<div class="area" role="slider" tabindex="0" aria-label="分时预计客流，左右滑动查看平均人数" aria-valuemin="0">'+
+  '<img class="areaImage" draggable="false" alt=""><i class="timeMarker"></i></div><div class="caption"></div></div>';
+ const get=s=>root.querySelector(s),area=get('.area'),marker=get('.timeMarker'),plot=get('.areaImage');
+ const opts=Array.from(root.querySelectorAll('[data-pref]'));
+ const toggle=get('.toggle'),history=get('.history');
+ area.setAttribute('aria-valuemax',points.length-1);
+ get('.number').textContent=flow.count;
+ get('.stamp').textContent=flow.day.slice(5).replace('-','月')+'日　截至 '+flow.updated;
+ get('.toggle span').textContent=week+'客流走势';
+ get('.caption').textContent='过去四周的'+week+'，每 '+flow.step+' 分钟取样。左右滑动查看人数。';
+ let width=0,height=0,drag=null;
+ function update(){
+  const p=points[selected];
+  get('.time').textContent=p.time;
+  get('.mean').textContent=p.days?'平均 '+p.mean+' 人':'暂无记录';
+  get('.sample').textContent=p.days?p.days+' 天记录':'';
+  opts.forEach(b=>{const on=b.dataset.pref===preference;b.classList.toggle('on',on);b.setAttribute('aria-pressed',String(on))});
+  area.setAttribute('aria-valuenow',selected);
+  area.setAttribute('aria-valuetext',p.time+' '+get('.mean').textContent);
+  marker.hidden=!p.days;
+  const pos=chart.left+(width-chart.left-chart.right)*(points.length===1 ? .5 : selected/(points.length-1));
+  marker.style.left=pos+'px';
+ }
+ function draw(){
+  const w=area.clientWidth,h=area.clientHeight;
+  if(!w||!h)return;
+  if(w!==width||h!==height){
+   width=w;height=h;plot.src=chart.areaChart(points,w,h);
+  }
+  update();
+ }
+ toggle.onclick=()=>{
+  history.hidden=!history.hidden;
+  toggle.setAttribute('aria-expanded',String(!history.hidden));
+  get('.action').textContent=history.hidden?'展开 ↓':'收起 ↑';
+  if(!history.hidden)draw();
+ };
+ opts.forEach(b=>b.onclick=()=>selectPoint(preferred(b.dataset.pref),b.dataset.pref));
+ function inspect(x){
+  const t=(x-area.getBoundingClientRect().left-chart.left)/(width-chart.left-chart.right);
+  selectPoint(Math.round(t*(points.length-1)));
+ }
+ area.onpointerdown=e=>{
+  if(!e.isPrimary||e.button!==0)return;
+  area.setPointerCapture(e.pointerId);drag={id:e.pointerId,x:e.clientX,y:e.clientY};
+ };
+ area.onpointermove=e=>{
+  if(!drag||drag.id!==e.pointerId)return;
+  if(!drag.direction){
+   const dx=Math.abs(e.clientX-drag.x),dy=Math.abs(e.clientY-drag.y);
+   if(Math.max(dx,dy)<5)return;
+   drag.direction=dx>dy?'horizontal':'vertical';
+  }
+  if(drag.direction==='horizontal')inspect(e.clientX);
+ };
+ area.onpointerup=e=>{
+  if(drag&&drag.id===e.pointerId&&drag.direction!=='vertical')inspect(e.clientX);
+  drag=null;
+ };
+ area.onlostpointercapture=area.onpointercancel=()=>{drag=null};
+ area.onkeydown=e=>{
+  const map={ArrowLeft:selected-1,ArrowRight:selected+1,Home:0,End:points.length-1};
+  if(Object.prototype.hasOwnProperty.call(map,e.key)){e.preventDefault();selectPoint(map[e.key])}
+ };
+ const item={draw,update};flowCopies.push(item);
+ if('ResizeObserver'in window)new ResizeObserver(draw).observe(area);
+ else window.addEventListener('resize',draw);
+ draw();
+}
+mountFlow($('#homeFlow'));mountFlow($('#flow'));
+
+
 const examples=['39.9 元的券包含几个项目？','这张券能玩飞碟吗？','二楼有哪些运动项目？','怎么买票？'];let context=[];
 function ask(q){q=q.trim();if(!q)return;const self=make('div',null,'bubble self');self.append(make('div','我','author'),make('p',q));const response=make('div',null,'bubble'),author=make('div',null,'author');author.append(pic('/assets/plush/facade.webp',''),make('span','青青'));response.append(author);
  const answer=offlineAnswer(q,context);self.querySelector('.author').append(make('i',null,'me'));author.append(make('small',answer.mode||'场馆资料'));$('#suggest').hidden=true;$('.askHead h1').textContent='和青青聊聊';$('.askHead').classList.add('talking');$('#q').placeholder='继续问…';if(isDemo()){response.append(make('small','设备状态含本机模拟变更'));answer.sources=answer.sources.map(src=>src.startsWith('走访项目目录')?'本机演示目录':src);answer.paragraphs=answer.paragraphs.map(line=>line.replace('走访目录中','演示目录中'))}context=answer.context||[];for(const p of answer.paragraphs)response.append(make('p',p));
@@ -76,7 +178,7 @@ const stepOf=id=>demo[id]??(initial.get(id).phase==='paused'?1:0);
 const status=make('p'),summary=make('small');
 status.setAttribute('role','status');
 function refreshDemo(){
- syncStatus();directory();saved();renderDesk();homeStatus();cover(slide);
+ syncStatus();directory();saved();renderDesk();homeStatus();if(spot.firstChild)cover(slide);
  if($('#detail').open && $('#detailBody').dataset.station)openDetail($('#detailBody').dataset.station);
  if($('#chat').childElementCount){
    $('#chat').replaceChildren(make('small','设备记录已更新，请重新查询。'));
@@ -100,59 +202,192 @@ function renderDesk(){
 }
 select.onchange=renderDesk;renderDesk();
 window.addEventListener('storage',e=>{if(e.key===key||e.key===null){demo=loadDemo();refreshDemo()}});
-const carousel=[...['bike','ski','basketball'].map(findItem),...items.filter(s=>!['bike','ski','basketball'].includes(s.id))];let slide=0,play=!matchMedia('(prefers-reduced-motion:reduce)').matches,timer=0,spotInView=false;
-let currentPage='home',focusFloor='一楼',renderId=0;
-const tabs=$('#spotTabs'),spot=$('#spot'),pause=$('#pause');
-function goSpot(idx){clearTimeout(timer);cover(idx)}
-for(const [i,s] of carousel.entries())tabs.append(button(s.name,()=>goSpot(i)));
-function cover(idx){
- slide=(idx+carousel.length)%carousel.length;
- const s=carousel[slide],info=snapshot.details[s.id],img=info.photos.find(p=>p.asset),version=++renderId;
- const b=button('',()=>openDetail(s.id)),title=make('strong',s.name),credit=img?(img.showcase?'场馆展示图':(/商家/.test(img.caption)?'商家资料':'走访实拍')):'项目形象';
- const back=pic(img?img.asset:'/assets/plush/'+s.id+'.webp',s.name);
- back.className=img?'':'drawing';
- title.append(make('small',s.status+'　·　查看项目 ↗'));
- b.append(back,make('span',s.floor+' · '+s.category),title,make('em',credit));
- const refresh=()=>{
-  if(version!==renderId)return;
-  spot.replaceChildren(b);autoplay();
-  $('#spotNo').textContent=(slide+1)+'/'+carousel.length;
-  Array.from(tabs.children).forEach((el,i)=>el.classList.toggle('on',i===slide));
-  const target=tabs.children[slide];
-  if(!$('#home').hidden&&target.offsetWidth){
-   const l=target.offsetLeft;
-   if(l<tabs.scrollLeft || l+target.offsetWidth>tabs.scrollLeft+tabs.clientWidth)tabs.scrollLeft=Math.max(0,l-16);
+const firstSports=['bike','ski','basketball'];
+const carousel=[...firstSports.map(findItem),...items.filter(s=>!firstSports.includes(s.id))];
+const closeups={bike:'路线选择屏',ski:'滑雪踏板',basketball:'投篮靶位'};
+const specialNames={clay:'飞碟',target:'神枪手'};
+const coverInterval=1500, reducedMotion=matchMedia('(prefers-reduced-motion:reduce)');
+let slide=0,currentPage='home',focusFloor='一楼';
+let play=read('homeSpotlightPaused',reducedMotion.matches)!==true;
+let timer=0,deadline=0,spotInView=false,gesture=null,browsing=false,swiped=false;
+const spot=$('#spot'),tabs=$('#spotTabs'),pause=$('#pause'),stageBox=$('.showcase');
+const circular=n=>(n+carousel.length)%carousel.length;
+const prepared=new Map();
+function preload(src,priority='low'){
+ if(prepared.has(src))return prepared.get(src);
+ const im=new Image();
+ im.decoding='async';im.fetchPriority=priority;im.src=asset(src);
+ if(im.decode)im.decode().catch(()=>{});
+ prepared.set(src,im);
+ return im;
+}
+// Hold only the current frame and its immediate neighbours, never decode the full gallery at once.
+function prepare(index,amount){
+ const keep=new Set();
+ for(let j=-1;j<=amount;j++){
+  const s=carousel[circular(index+j)],src=coverSource(s.id);
+  const urls=[src];
+  if(closeups[s.id])urls.push('assets/merchant/'+s.id+'-detail.jpg');
+  for(const url of urls){
+   keep.add(url);if(j>=0)preload(url,j===0?'high':'low');
   }
- };
- if(spotInView&&spot.firstChild&&back.decode){
-  back.loading='eager';back.decode().then(refresh,refresh);
- }else refresh()
+ }
+ for(const k of prepared.keys())if(!keep.has(k))prepared.delete(k);
+}
+function coverPhoto(s){
+ const media=snapshot.details[s.id].photos.find(v=>v.asset);
+ const fallback=media?.asset||'/assets/plush/'+s.id+'.webp';
+ const image=preload(coverSource(s.id),'high');
+ const el=image.isConnected?image.cloneNode():image;
+ el.alt='';el.className='coverPhoto';
+ const fail=()=>{el.onerror=null;el.src=asset(fallback)};
+ el.onerror=fail;
+ if(el.complete&&!el.naturalWidth)fail();
+ return el;
+}
+function makeFrame(s){
+ const credit=coverCredit(s.id),layer=make('div',null,'sportCover '+s.id+(s.id==='squash'?' illustrated':''));
+ layer.setAttribute('aria-hidden','true');
+ const travel=make('div',null,'coverTravel'),photo=coverPhoto(s);
+ travel.append(photo);
+ const folio=make('div',null,'coverFolio');
+ folio.append(make('span',s.floor),make('span',s.category));
+ layer.append(travel,make('div',null,'coverWash'),folio);
+ if(closeups[s.id]){
+  const lens=make('div',null,'zoomDetail'),rim=make('div',null,'zoomRim');
+  const im=preload('assets/merchant/'+s.id+'-detail.jpg');
+  im.alt='';rim.append(im.isConnected?im.cloneNode():im);
+  lens.append(rim,make('span',closeups[s.id]));layer.append(lens);
+ }
+ const split=s.name.length<=3?0:2;
+ const prefix=specialNames[s.id]?'模拟射击':s.name.slice(0,split);
+ const words=make('div',null,'coverWords'),mask=make('div',null,'titleMask');
+ if(prefix)words.append(make('div',prefix,'sportPrefix'));
+ mask.append(make('strong',specialNames[s.id]||s.name.slice(split),'sportWord'));
+ const status=make('div',null,'coverStatus');
+ status.append(make('i',null,'lamp '+s.phase),make('span',s.status+'　·　查看项目 ↗'));
+ words.append(mask,status);
+ layer.append(words,make('span',credit,'coverCredit'));
+ return layer;
+}
+const hit=button('',e=>{if(!swiped||e.detail===0)openDetail(carousel[slide].id)});
+hit.className='coverHit';
+function cover(idx){
+ const next=circular(idx),old=spot.querySelector('.current');
+ if(old&&next===slide){
+  const s=carousel[slide];
+  old.querySelector('.lamp').className='lamp '+s.phase;
+  old.querySelector('.coverStatus span').textContent=s.status+'　·　查看项目 ↗';
+  return;
+ }
+ slide=next;
+ const s=carousel[slide],frame=makeFrame(s);
+ const prior=spot.querySelector('.previous');
+ if(prior)prior.remove();
+ if(old)old.classList.replace('current','previous');
+ frame.classList.add('current');
+ if(!old)frame.classList.add('initial');
+ hit.setAttribute('aria-label','查看'+s.name+'详情');
+ spot.append(frame,hit);
+ $('#spotNo').textContent=(slide+1)+'/'+carousel.length;
+ Array.from(tabs.children).forEach((el,i)=>{
+  el.classList.toggle('on',i===slide);
+  el.setAttribute('aria-pressed',String(i===slide));
+ });
+ const target=tabs.children[slide];
+ if(!$('#home').hidden&&target.offsetWidth){
+  const left=target.offsetLeft;
+  if(left<tabs.scrollLeft||left+target.offsetWidth>tabs.scrollLeft+tabs.clientWidth)
+   tabs.scrollTo({left:Math.max(0,left-6),behavior:play&&!reducedMotion.matches?'smooth':'instant'});
+ }
+ prepare(slide,play?2:1);
+ // A slow network must not add its decoding time to every 1500 ms interval.
+ const photo=frame.querySelector('.coverPhoto');
+ if(!photo.complete){frame.classList.add('waiting');photo.fetchPriority='high'}
+ const shown=()=>frame.classList.remove('waiting');
+ photo.addEventListener('load',shown,{once:true});
+ if(photo.complete)shown();
+}
+function canRun(){
+ return play&&spotInView&&!document.hidden&&currentPage==='home'&&!$('#detail').open&&!gesture&&!browsing;
+}
+function tick(){
+ if(!canRun())return;
+ cover(slide+1);
+ deadline+=coverInterval;
+ const now=performance.now();
+ if(deadline<=now)deadline=now+coverInterval;
+ timer=setTimeout(tick,Math.max(0,deadline-now));
 }
 function autoplay(){
  clearTimeout(timer);
- pause.textContent=play?'Ⅱ':'▶';pause.setAttribute('aria-label',play?'暂停轮播':'开始轮播');
- if(play&&spotInView&&!document.hidden&&currentPage==='home'&&!$('#detail').open)timer=setTimeout(()=>cover(slide+1),1500);
+ pause.setAttribute('aria-label',play?'暂停动效与轮播':'开启动效与轮播');
+ pause.classList.toggle('paused',!play);
+ stageBox.classList.toggle('still',!play);
+ if(canRun()){
+  deadline=performance.now()+coverInterval;
+  timer=setTimeout(tick,coverInterval);
+ }
+}
+function goSpot(idx){cover(idx);autoplay()}
+for(const [i,s] of carousel.entries()){
+ const b=button(s.name,()=>goSpot(i));b.append(make('i',null,'tabRule'));tabs.append(b);
 }
 $('#prior').onclick=()=>goSpot(slide-1);$('#next').onclick=()=>goSpot(slide+1);
-pause.onclick=()=>{play=!play;autoplay()};
+pause.onclick=()=>{play=!play;write('homeSpotlightPaused',!play);autoplay();updateParallax()};
+spot.onkeydown=e=>{
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();goSpot(slide+(e.key==='ArrowLeft'?-1:1))}
+};
+hit.onpointerdown=e=>{
+ if(!e.isPrimary||e.button!==0)return;
+ swiped=false;gesture={x:e.clientX,y:e.clientY,id:e.pointerId};hit.setPointerCapture(e.pointerId);clearTimeout(timer)
+};
+hit.onpointerup=e=>{
+ if(!gesture||gesture.id!==e.pointerId)return;
+ const dx=e.clientX-gesture.x,dy=e.clientY-gesture.y;gesture=null;
+ if(Math.abs(dx)>32&&Math.abs(dx)>Math.abs(dy)*1.4){swiped=true;goSpot(slide+(dx<0?1:-1))}
+ else autoplay();
+};
+hit.onlostpointercapture=hit.onpointercancel=()=>{if(gesture){gesture=null;autoplay()}};
+tabs.addEventListener('pointerdown',()=>{browsing=true;clearTimeout(timer)});
+function releaseTabs(){if(browsing){browsing=false;autoplay()}}
+window.addEventListener('pointerup',releaseTabs);window.addEventListener('pointercancel',releaseTabs);
+function updateParallax(){
+ if(currentPage!=='home'||!spotInView)return;
+ const px=!play||reducedMotion.matches?0:Math.max(0,Math.min(170,scrollY-start-span));
+ spot.style.setProperty('--photoY',Math.round(px*.16)+'px');
+ spot.style.setProperty('--titleY',Math.round(px*.045)+'px');
+}
+let parallaxFrame=0;
+window.addEventListener('scroll',()=>{
+ if(spotInView&&!parallaxFrame)parallaxFrame=requestAnimationFrame(()=>{parallaxFrame=0;updateParallax()});
+},{passive:true});
 if('IntersectionObserver' in window){
- // Do not lay out the first carousel image while the entrance is still animating.
+ // Preload without adding elements to the scrolling viewport during the entrance transition.
+ const near=new IntersectionObserver(([v])=>{
+  if(v.isIntersecting&&currentPage==='home'){prepare(slide,1);near.disconnect()}
+ },{rootMargin:'0px 0px 390px 0px'});
+ near.observe(spot);
  let settle;
  window.addEventListener('scroll',()=>{
   if(spot.firstChild||currentPage!=='home')return;
   clearTimeout(settle);
   if(scrollY>=span*.90)settle=setTimeout(()=>{
-   if(!spot.firstChild&&currentPage==='home'&&scrollY>=span*.90)cover(0)
+   if(!spot.firstChild&&currentPage==='home'&&scrollY>=span*.90)cover(slide);
   },180);
  },{passive:true});
- const observer=new IntersectionObserver(([v])=>{
-  spotInView=v.isIntersecting;
-  if(spotInView&&!spot.firstChild)cover(0);
-  autoplay()
- },{threshold:.12});
- observer.observe(spot);
-}else{spotInView=true;cover(0)}
+ new IntersectionObserver(([v])=>{
+  const visible=v.isIntersecting&&v.intersectionRatio>0;
+  if(spotInView===visible)return;
+  spotInView=visible;
+  if(visible&&!spot.firstChild)cover(slide);
+  updateParallax();autoplay();
+ },{threshold:[0,.01]}).observe(spot);
+}else{spotInView=true;cover(0);autoplay()}
 document.addEventListener('visibilitychange',autoplay);
+autoplay();
+
+
 function showFloor(f){
  focusFloor=f;
  const allHere=items.filter(s=>s.floor===f);
@@ -180,13 +415,6 @@ function setFilter(i){
 }
 ['全部','开放','暂停'].forEach((text,i)=>$('#states').append(button(text,()=>setFilter(i))));
 $('#states button').classList.add('primary');
-const homeFlow=$('#flow').cloneNode(true);
-homeFlow.removeAttribute('id');
-homeFlow.querySelectorAll('[id]').forEach(n=>n.id='h'+n.id);
-homeFlow.querySelector('label').htmlFor='hmoment';
-$('#homeFlow').append(homeFlow);
-$('#hmoment').oninput=()=>{$('#moment').value=$('#hmoment').value;updateFlow();$('#hamount').textContent=$('#amount').textContent};
-$('#moment').oninput=()=>{updateFlow();$('#hmoment').value=$('#moment').value;$('#hamount').textContent=$('#amount').textContent};
 const photos=[
  ['facade','场馆正门'],['entrance','接待前台'],['bike','虚拟骑行'],['ski','模拟滑雪'],['basketball','数字篮球'],['curling','冰壶投影冰道',1],['fitness','体测区'],['training-table','乒乓球活动区'],['boxing','互动拳击',1],['rowing','赛艇体验区',1],['climbing','攀岩空间',1],['tabletennis','互动乒乓球',1]
 ];
@@ -288,6 +516,6 @@ for(const b of all('[data-action]'))b.onclick=()=>{
  }else scrollTo({top:start+(action==='inside'?span:0),behavior})
 };
 
-function navigate(){const [page,target]=location.hash.slice(1).split('/');currentPage=['home','sports','tickets','ask','mine'].includes(page)?page:'home';for(const sec of all('.page'))sec.hidden=sec.id!==currentPage;for(const a of all('nav a')){if(a.hash==='#'+currentPage)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}if($('#detail').open)closeDialog();window.scrollTo(0,0);$('header .brand').textContent=({home:'青少年健康促进中心体验馆',sports:'场馆项目',tickets:'购票与入馆',ask:'购前问答',mine:'我的'})[currentPage];if(currentPage==='home')layout();if(currentPage==='mine')saved();if(currentPage==='tickets'&&target==='flow')requestAnimationFrame(()=>$('#flow').scrollIntoView());autoplay()}
+function navigate(){const [page,target]=location.hash.slice(1).split('/');currentPage=['home','sports','tickets','ask','mine'].includes(page)?page:'home';for(const sec of all('.page'))sec.hidden=sec.id!==currentPage;for(const a of all('nav a')){if(a.hash==='#'+currentPage)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')}if($('#detail').open)closeDialog();window.scrollTo(0,0);$('header .brand').textContent=({home:'青少年健康促进中心体验馆',sports:'场馆项目',tickets:'购票与入馆',ask:'购前问答',mine:'我的'})[currentPage];if(currentPage==='home')layout();if(currentPage==='home'||currentPage==='tickets')requestAnimationFrame(()=>flowCopies.forEach(c=>c.draw()));if(currentPage==='mine')saved();if(currentPage==='tickets'&&target==='flow')requestAnimationFrame(()=>$('#flow').scrollIntoView());autoplay()}
 window.addEventListener('hashchange',navigate);navigate();
 

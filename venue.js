@@ -525,4 +525,60 @@ module.exports = {drawLens, ramp}
 // Frozen offline example from the timed demo ledger.
 module.exports = {"source":"demo","day":"2026-12-05","state":"open","updated":"14:30","count":10,"step":15,"history":[{"time":"09:00","mean":0.0,"days":4},{"time":"09:15","mean":1.0,"days":4},{"time":"09:30","mean":1.8,"days":4},{"time":"09:45","mean":2.8,"days":4},{"time":"10:00","mean":3.2,"days":4},{"time":"10:15","mean":4.0,"days":4},{"time":"10:30","mean":5.2,"days":4},{"time":"10:45","mean":7.0,"days":4},{"time":"11:00","mean":8.2,"days":4},{"time":"11:15","mean":9.8,"days":4},{"time":"11:30","mean":10.8,"days":4},{"time":"11:45","mean":12.5,"days":4},{"time":"12:00","mean":13.0,"days":4},{"time":"12:15","mean":15.0,"days":4},{"time":"12:30","mean":17.0,"days":4},{"time":"12:45","mean":18.2,"days":4},{"time":"13:00","mean":21.0,"days":4},{"time":"13:15","mean":23.0,"days":4},{"time":"13:30","mean":23.8,"days":4},{"time":"13:45","mean":24.0,"days":4},{"time":"14:00","mean":25.0,"days":4},{"time":"14:15","mean":25.0,"days":4},{"time":"14:30","mean":26.0,"days":4},{"time":"14:45","mean":26.0,"days":4},{"time":"15:00","mean":26.0,"days":4},{"time":"15:15","mean":23.0,"days":4},{"time":"15:30","mean":20.2,"days":4},{"time":"15:45","mean":18.0,"days":4},{"time":"16:00","mean":14.8,"days":4},{"time":"16:15","mean":12.0,"days":4},{"time":"16:30","mean":10.0,"days":4},{"time":"16:45","mean":8.0,"days":4},{"time":"17:00","mean":5.8,"days":4}],"refreshAfter":30}
 
-}}, cache={};function get(id){if(!(id in cache)){const module={exports:{}};f[id](module,get);cache[id]=module.exports}return cache[id]}window.venue={snapshot:get("lib/visit-snapshot"),offlineAnswer:get("ask/offline").offlineAnswer,lens:get("pages/home/open-lens"),flow:get("components/venue-flow/sample")}})();
+},
+"components/venue-flow/area-chart":function(module,get){
+const left = 27
+const right = 8
+const top = 12
+const bottom = 24
+
+function areaChart(points, width, height) {
+  const baseline = height - bottom
+  const plotWidth = width - left - right
+  const peak = Math.max(1, ...points.map(p => p.mean || 0))
+  const scaleStep = Math.pow(10, Math.floor(Math.log10(peak))) / 2
+  const ceiling = Math.max(2, Math.ceil(peak / scaleStep) * scaleStep)
+  const x = i => +(left + (points.length === 1 ? .5 : i / (points.length - 1)) * plotWidth).toFixed(2)
+  const y = n => +(baseline - (baseline - top) * n / ceiling).toFixed(2)
+  const parts = [
+    '<svg xmlns="http://www.w3.org/2000/svg" width="'+width+'" height="'+height+'" viewBox="0 0 '+width+' '+height+'" preserveAspectRatio="none">',
+    '<defs><linearGradient id="fill" x1="0" x2="0" y1="0" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#269573" stop-opacity=".54"/><stop offset="1" stop-color="#60b792" stop-opacity=".10"/></linearGradient></defs>'
+  ]
+  for (const level of [ceiling, ceiling / 2, 0]) {
+    parts.push('<path d="M'+left+' '+y(level)+'H'+(width-right)+'" stroke="#c6d5ca" '+(level ? 'stroke-dasharray="2 4"' : '')+'/>')
+    parts.push('<text x="'+(left-6)+'" y="'+(y(level)+3)+'" text-anchor="end" font-family="sans-serif" font-size="10" fill="#52695e">'+Number(level.toFixed(1))+'</text>')
+  }
+  let segments = []
+  let start = 0
+  for (let i = 0; i <= points.length; i++) {
+    const p = points[i]
+    if (p && p.days > 0 && Number.isFinite(p.mean)) {
+      if (!segments.length) start = i
+      segments.push(x(i)+' '+y(p.mean))
+      continue
+    }
+    if (!segments.length) continue
+    const line = 'M'+segments.join(' L')
+    parts.push('<path d="'+line+' V'+baseline+' H'+x(start)+' Z" fill="url(#fill)"/>')
+    parts.push('<path d="'+line+'" fill="none" stroke="#196b53" stroke-width="2.4" stroke-linejoin="round"/>')
+    if (segments.length === 1) parts.push('<circle cx="'+x(start)+'" cy="'+y(points[start].mean)+'" r="2.5" fill="#196b53"/>')
+    segments = []
+  }
+  const divisions = Math.min(points.length-1, width < 240 ? 2 : 4)
+  for (let j = 0; j <= divisions; j++) {
+    const index = divisions ? Math.round(j * (points.length-1) / divisions) : 0
+    // The backend and offline sample return local HH:MM timestamps.
+    const time = String(points[index].time).replace(/[^0-9:]/g, '')
+    const anchor = j === 0 ? 'start' : j === divisions ? 'end' : 'middle'
+    parts.push('<text x="'+x(index)+'" y="'+(baseline+17)+'" text-anchor="'+anchor+'" font-family="sans-serif" font-size="10" fill="#52695e">'+time+'</text>')
+  }
+  parts.push('</svg>')
+  const svg = parts.join('')
+  const bytes = new Uint8Array(svg.length)
+  for (let i = 0; i < svg.length; i++) bytes[i] = svg.charCodeAt(i)
+  return 'data:image/svg+xml;base64,'+btoa(svg)
+}
+
+module.exports = {areaChart, left, right, top, bottom}
+
+}}, cache={};function get(id){if(!(id in cache)){const module={exports:{}};f[id](module,get);cache[id]=module.exports}return cache[id]}window.venue={snapshot:get("lib/visit-snapshot"),offlineAnswer:get("ask/offline").offlineAnswer,lens:get("pages/home/open-lens"),flow:get("components/venue-flow/sample"),plot:get("components/venue-flow/area-chart")}})();
