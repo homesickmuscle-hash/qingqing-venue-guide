@@ -136,8 +136,15 @@ function autoplay(){
 $('#prior').onclick=()=>goSpot(slide-1);$('#next').onclick=()=>goSpot(slide+1);
 pause.onclick=()=>{play=!play;autoplay()};
 if('IntersectionObserver' in window){
- const upcoming=new IntersectionObserver(([v])=>{if(v.isIntersecting&&currentPage==='home'){if(!spot.firstChild)cover(0);upcoming.disconnect()}},{rootMargin:'260px'});
- upcoming.observe(spot);
+ // Do not lay out the first carousel image while the entrance is still animating.
+ let settle;
+ window.addEventListener('scroll',()=>{
+  if(spot.firstChild||currentPage!=='home')return;
+  clearTimeout(settle);
+  if(scrollY>=span*.90)settle=setTimeout(()=>{
+   if(!spot.firstChild&&currentPage==='home'&&scrollY>=span*.90)cover(0)
+  },180);
+ },{passive:true});
  const observer=new IntersectionObserver(([v])=>{
   spotInView=v.isIntersecting;
   if(spotInView&&!spot.firstChild)cover(0);
