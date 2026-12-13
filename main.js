@@ -250,9 +250,11 @@ function drawFrame(){
  const g=camera,r=lens.ramp,move=r(p,0,.61),scale=Math.pow(3.5,move);
  if(p<=.61||lastP<.61)outside.style.transform='translate3d('+((.5*g.w-g.x)*.70*move)+'px,'+((.5*g.h-g.y)*.70*move)+'px,0) scale('+scale+')';
  const ready=inside.complete&&inside.naturalWidth;
- inside.style.opacity=ready?r(p,paint.photo && ctx ? .78 : .56,.94):0;
+ const useLens=ctx&&paint.photo;
+ // The lobby fills the viewport by 88%. Hand it off to the composited photo there.
+ inside.style.opacity=ready?(useLens?r(p,.78,.865):r(p,.56,.94)):0;
  if(p>=.55||lastP<0||lastP>.55)inside.style.transform='scale('+(1+.045*r(p,.55,1))+')';
- const alpha=ctx&&paint.photo?r(p,.27,.38)*(1-r(p,.93,.97)):0;
+ const alpha=useLens?r(p,.27,.38)*(1-r(p,.85,.88)):0;
  canvas.style.opacity=alpha;
  if(alpha>0)lens.drawLens(paint,p,g);
  if(lastP<.23||p<=.23){sky.style.opacity=1-r(p,0,.23);mascot.style.opacity=1-r(p,0,.16)}
